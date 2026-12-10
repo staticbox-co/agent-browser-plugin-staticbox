@@ -17,6 +17,7 @@ agent-browser plugin add staticbox-co/agent-browser-plugin-staticbox
 ```bash
 agent-browser --session staging --provider staticbox open https://example.com/
 agent-browser --session staging --provider staticbox get title
+agent-browser --session staging --provider staticbox close
 agent-browser --session review --provider staticbox tab list
 ```
 
