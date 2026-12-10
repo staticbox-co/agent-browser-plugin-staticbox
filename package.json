@@ -1,0 +1,21 @@
+{
+  "name": "agent-browser-plugin-staticbox",
+  "version": "0.1.0",
+  "description": "Connect agent-browser to a persistent StaticBox browser",
+  "license": "MIT",
+  "homepage": "https://staticbox.co",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/staticbox-co/agent-browser-plugin-staticbox.git"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "agent-browser-plugin-staticbox": "./bin/staticbox.mjs"
+  },
+  "files": ["bin"],
+  "scripts": {
+    "test": "node --test"
+  }
+}
