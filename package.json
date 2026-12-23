@@ -1,9 +1,24 @@
 {
   "name": "agent-browser-plugin-staticbox",
-  "version": "0.1.0",
-  "description": "Connect agent-browser to a persistent StaticBox browser",
+  "version": "0.2.0",
+  "description": "agent-browser plugin: a hosted Chrome that stays signed in, with a live view to take over. Starts free, no sign-up.",
+  "keywords": [
+    "agent-browser",
+    "agent-browser-plugin",
+    "browser-provider",
+    "cloud-browser",
+    "remote-browser",
+    "browser-automation",
+    "ai-agents",
+    "cdp",
+    "chrome"
+  ],
   "license": "MIT",
-  "homepage": "https://staticbox.co",
+  "author": "StaticBox <hello@staticbox.co>",
+  "homepage": "https://staticbox.co/?ref=agent_browser_plugin",
+  "bugs": {
+    "url": "https://github.com/staticbox-co/agent-browser-plugin-staticbox/issues"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/staticbox-co/agent-browser-plugin-staticbox.git"
@@ -12,10 +27,15 @@
     "node": ">=18"
   },
   "bin": {
-    "agent-browser-plugin-staticbox": "./bin/staticbox.mjs"
+    "agent-browser-plugin-staticbox": "bin/staticbox.mjs"
   },
-  "files": ["bin"],
+  "files": [
+    "bin"
+  ],
   "scripts": {
     "test": "node --test"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
