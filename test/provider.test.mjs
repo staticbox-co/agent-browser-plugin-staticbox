@@ -1,62 +1,113 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const plugin = fileURLToPath(new URL('../bin/staticbox.mjs', import.meta.url));
 const protocol = 'agent-browser.plugin.v1';
+const key = 'sb_' + 'k'.repeat(32);
 const endpoint = 'wss://staticbox.co/cdp?ticket=' + 't'.repeat(32);
+const claim = 'https://staticbox.co/claim/x';
 
-function invoke(type, capability, key = '', wireProtocol = protocol, url = endpoint) {
+// `answers` maps "METHOD /path" to [status, body]. Every call the plugin makes is returned too.
+function invoke(type, capability, { answers = {}, env = {}, home = mkdtempSync(join(tmpdir(), 'sbx-')), version = protocol, request = {} } = {}) {
   const fixture = `
-    import assert from 'node:assert/strict';
+    const answers = ${JSON.stringify(answers)};
     globalThis.fetch = async (url, options) => {
-      assert.equal(url, 'https://staticbox.co/api/cdp/ticket');
-      assert.equal(options.method, 'POST');
-      assert.equal(options.redirect, 'error');
-      assert.deepEqual(options.headers, { Authorization: 'Bearer sb_fixture_key_for_provider' });
-      return new Response(JSON.stringify({ url: ${JSON.stringify(url)} }));
+      const name = options.method + ' ' + url.replace('https://staticbox.co', '');
+      process.stderr.write(JSON.stringify([name, options.headers.Authorization || '', options.redirect]) + '\\n');
+      if (!answers[name]) throw new Error('offline');
+      return new Response(JSON.stringify(answers[name][1]), { status: answers[name][0] });
     };
   `;
   const child = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(fixture), plugin], {
     encoding: 'utf8',
-    env: { ...process.env, STATICBOX_KEY: key },
-    input: JSON.stringify({ protocol: wireProtocol, type, capability, request: {} }),
+    env: { ...process.env, STATICBOX_KEY: '', HOME: home, USERPROFILE: home, ...env },
+    input: JSON.stringify({ protocol: version, type, capability, request }),
   });
   assert.equal(child.status, 0, child.stderr);
-  assert.equal(child.stderr, '');
   const response = JSON.parse(child.stdout);
   assert.equal(response.protocol, protocol);
-  return response;
+  return { response, home, calls: child.stderr.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) };
 }
 
-test('the installer can discover the provider without a key', () => {
-  const result = invoke('plugin.manifest', 'plugin.manifest');
-  assert.equal(result.success, true);
-  assert.equal(result.manifest.name, 'staticbox');
-  assert.deepEqual(result.manifest.capabilities, ['browser.provider']);
+const start = { 'POST /api/start?ref=agent_browser_plugin': [200, { api_key: key, claim_url: claim }] };
+const ticket = { 'POST /api/cdp/ticket': [200, { url: endpoint }] };
+
+test('the installer finds the plugin without a key or a request', () => {
+  const { response, calls } = invoke('plugin.manifest', 'plugin.manifest');
+  assert.equal(response.manifest.name, 'staticbox');
+  assert.deepEqual(response.manifest.capabilities, ['browser.provider', 'command.run']);
+  assert.equal(calls.length, 0);
 });
 
-test('the provider exchanges a browser key for a short-lived connection URL', () => {
-  const key = 'sb_fixture_key_for_provider';
-  const result = invoke('browser.launch', 'browser.provider', key);
-  assert.equal(result.success, true);
-  assert.deepEqual(result.browser, { cdpUrl: endpoint });
-  assert.equal(JSON.stringify(result).includes(key), false);
-  assert.equal(invoke('browser.launch', 'browser.provider', key, protocol, 'wss://example.com/cdp').success, false);
+test('a key becomes a connection address that works once', () => {
+  const { response, calls } = invoke('browser.launch', 'browser.provider', { answers: ticket, env: { STATICBOX_KEY: `Use the key ${key}. Then` } });
+  assert.deepEqual(response.browser, { cdpUrl: endpoint });
+  assert.deepEqual(calls, [['POST /api/cdp/ticket', 'Bearer ' + key, 'error']]);
+  assert.ok(!JSON.stringify(response).includes(key));
+  const wrong = { 'POST /api/cdp/ticket': [200, { url: 'wss://example.com/cdp' }] };
+  assert.equal(invoke('browser.launch', 'browser.provider', { answers: wrong, env: { STATICBOX_KEY: key } }).response.success, false);
 });
 
-test('invalid credentials and unsupported requests get safe errors', () => {
-  const invalidKey = 'sb_wrong\r\nheader: value';
-  const result = invoke('browser.launch', 'browser.provider', invalidKey);
-  assert.equal(result.success, false);
-  assert.match(result.error, /STATICBOX_KEY/);
-  assert.ok(!JSON.stringify(result).includes(invalidKey));
-  assert.equal(invoke('browser.launch', 'browser.provider', '', 'unknown').success, false);
-  assert.equal(invoke('arbitrary-command', 'browser.provider').success, false);
+test('without a key the first launch starts a free browser, and the next one uses it again', () => {
+  const answers = { ...start, ...ticket };
+  const first = invoke('browser.launch', 'browser.provider', { answers });
+  assert.deepEqual(first.response.browser, { cdpUrl: endpoint });
+  const file = join(first.home, '.config/staticbox/key');
+  assert.equal(readFileSync(file, 'utf8'), key + '\n');
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
+  const second = invoke('browser.launch', 'browser.provider', { answers, home: first.home });
+  assert.deepEqual(second.calls.map(([name]) => name), ['POST /api/cdp/ticket']);
 });
 
-test('closing the client does not request cleanup of the persistent browser', () => {
-  const result = invoke('browser.close', 'browser.provider');
-  assert.deepEqual(result, { protocol, success: true });
+test('start gives a link and never the key', () => {
+  const { response } = invoke('start', 'command.run', { answers: { ...start, ...ticket, 'GET /api/me': [200, { claim_url: claim }] } });
+  assert.equal(response.data.link, claim);
+  assert.ok(!JSON.stringify(response).includes(key));
+});
+
+test('status starts nothing', () => {
+  const { response, calls, home } = invoke('status', 'command.run', { answers: start });
+  assert.match(response.error, /staticbox start/);
+  assert.equal(calls.length, 0);
+  assert.ok(!existsSync(join(home, '.config')));
+});
+
+test('status says how to go on when the free time is over', () => {
+  for (const [code, body, link] of [
+    [403, { error: 'registration_required', claim_url: claim }, claim],
+    [402, { error: 'claim_required', claim_url: claim }, claim],
+    [402, { error: 'payment_required', pay_url: 'https://staticbox.co/pay/x' }, 'https://staticbox.co/pay/x'],
+    [401, {}, 'STATICBOX_KEY'],
+  ]) {
+    const { response } = invoke('status', 'command.run', { answers: { 'POST /api/cdp/ticket': [code, body] }, env: { STATICBOX_KEY: key } });
+    assert.equal(response.success, false);
+    assert.ok(response.error.includes(link), response.error);
+  }
+});
+
+test('handoff returns the private link', () => {
+  const answers = { 'POST /api/browser/handoff': [200, { view_url: 'https://box.staticbox.co/v/x' }] };
+  const { response } = invoke('handoff', 'command.run', { answers, env: { STATICBOX_KEY: key }, request: { note: 'Sign in' } });
+  assert.equal(response.data.link, 'https://box.staticbox.co/v/x');
+});
+
+test('bad keys, unknown requests and a lost connection give safe errors', () => {
+  const bad = 'wrong\r\nheader: value';
+  const { response } = invoke('browser.launch', 'browser.provider', { env: { STATICBOX_KEY: bad } });
+  assert.match(response.error, /STATICBOX_KEY/);
+  assert.ok(!JSON.stringify(response).includes(bad));
+  assert.equal(invoke('browser.launch', 'browser.provider', { version: 'unknown' }).response.success, false);
+  assert.equal(invoke('toString', 'command.run').response.success, false);
+  assert.match(invoke('browser.launch', 'browser.provider', { env: { STATICBOX_KEY: key } }).response.error, /did not answer/);
+});
+
+test('closing leaves the browser as it is', () => {
+  const { response, calls } = invoke('browser.close', 'browser.provider');
+  assert.equal(response.success, true);
+  assert.equal(calls.length, 0);
 });
