@@ -1,6 +1,6 @@
 # StaticBox for agent-browser
 
-Run [agent-browser](https://github.com/vercel-labs/agent-browser) in a hosted Chrome that stays signed in. The next session finds the same tabs, cookies and logins, on the same US home IP address. You can watch the browser live and take over at any time.
+Run [agent-browser](https://github.com/vercel-labs/agent-browser) in a hosted Chrome that stays signed in. The next session finds the same tabs, cookies and logins. Sites see a real US home IP address. You can watch the browser live and take over at any time.
 
 ## Try it
 
